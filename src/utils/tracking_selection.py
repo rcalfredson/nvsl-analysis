@@ -1,6 +1,7 @@
 """Native, opt-in trajectory selection; no dependency on offline-tracking."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -22,39 +23,55 @@ def sha256(path):
     return digest.hexdigest()
 
 
+@dataclass(frozen=True)
+class TrackingManifest:
+    path: Path
+    recordings: dict
+
+
+def load_tracking_manifest(path):
+    """Parse and canonicalize a manifest for reuse within a single operation."""
+    path = Path(path).resolve()
+    try:
+        payload = json.loads(path.read_text())
+        if payload.get("schema_version") != 1 or not isinstance(payload.get("recordings"), dict):
+            raise ValueError("expected schema_version 1 and recordings object")
+        entries = {}
+        for key, variants in payload["recordings"].items():
+            if not Path(key).is_absolute() or not isinstance(variants, dict):
+                raise ValueError("recordings keys must be absolute video paths, values variant objects")
+            canonical = str(Path(key).resolve())
+            if canonical in entries:
+                raise ValueError(f"duplicate recording identity: {key}")
+            entries[canonical] = variants
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise ValueError(f"Tracking manifest {path}: {exc}") from exc
+    return TrackingManifest(path, entries)
+
+
 def select_tracking(video, original_trx, *, variant="original", manifest=None, fallback=False):
-    """Resolve by full canonical video path, never camera/day or basename."""
+    """Resolve by canonical video path with a manifest path or a loaded manifest."""
     video = str(Path(video).resolve(strict=True))
     selected, resolved = original_trx, "original"
     if variant != "original":
         if not manifest:
             raise ValueError(f"Tracking variant {variant!r} requires --tracking-manifest")
-        manifest_path = Path(manifest).resolve()
+        if not isinstance(manifest, TrackingManifest):
+            manifest = load_tracking_manifest(manifest)
         try:
-            payload = json.loads(manifest_path.read_text())
-            if payload.get("schema_version") != 1 or not isinstance(payload.get("recordings"), dict):
-                raise ValueError("expected schema_version 1 and recordings object")
-            entries = {}
-            for key, variants in payload["recordings"].items():
-                if not Path(key).is_absolute() or not isinstance(variants, dict):
-                    raise ValueError("recordings keys must be absolute video paths, values variant objects")
-                canonical = str(Path(key).resolve())
-                if canonical in entries:
-                    raise ValueError(f"duplicate recording identity: {key}")
-                entries[canonical] = variants
-            entry = entries.get(video, {})
+            entry = manifest.recordings.get(video, {})
             if variant in entry:
                 selected = entry[variant]
                 if not isinstance(selected, str) or not selected:
                     raise ValueError(f"invalid companion path for {video}, variant {variant!r}")
-                selected = manifest_path.parent / selected
+                selected = manifest.path.parent / selected
                 if Path(selected).suffix != ".trx":
                     raise ValueError(f"companion must have .trx extension: {selected}")
                 resolved = variant
             elif not fallback:
                 raise ValueError(f"no entry for {video}, variant {variant!r}; add it or use --tracking-fallback")
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            raise ValueError(f"Tracking manifest {manifest_path}: {exc}") from exc
+        except ValueError as exc:
+            raise ValueError(f"Tracking manifest {manifest.path}: {exc}") from exc
     try:
         identity = file_identity(selected)
     except OSError as exc:

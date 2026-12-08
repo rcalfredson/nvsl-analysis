@@ -16,7 +16,8 @@ import pickle
 import numpy as np
 
 from src.utils.tracking_selection import (
-    file_identity, select_tracking, sha256, validate_backup_centers, validate_companion,
+    file_identity, load_tracking_manifest, select_tracking, sha256, validate_backup_centers,
+    validate_companion,
 )
 
 VARIANTS = ("classical-offline", "hybrid-centers")
@@ -347,10 +348,11 @@ def write_recording(out, video, recording_id, batches, screen, length_table, iss
 
 
 def verify_manifest(path, recordings):
+    manifest = load_tracking_manifest(path)
     for video, variants in recordings.items():
         for variant in VARIANTS:
             actual = select_tracking(video, Path(video).with_suffix(".trx"), variant=variant,
-                                     manifest=path, fallback=False)
+                                     manifest=manifest, fallback=False)
             companion = (path.parent / variants[variant]).resolve(strict=True)
             if actual["resolved_variant"] != variant or actual["trajectory"]["path"] != str(companion):
                 raise ValueError(f"Incorrect manifest resolution for {video}, {variant}")

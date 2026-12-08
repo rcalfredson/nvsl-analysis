@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import shlex
 
 import pytest
@@ -91,7 +92,7 @@ def test_comparison_reuses_configured_wall_cache_read_only(recordings, tmp_path)
     assert not config['directory'].exists()
 
 
-def test_hybrid_comparison_uses_named_classical_baseline_and_fresh_wall_data(recordings):
+def test_hybrid_comparison_uses_one_manifest_and_fresh_wall_data(recordings, monkeypatch):
     paths, config = recordings
     manifest = config['manifest']
     payload = json.loads(manifest.read_text())
@@ -103,9 +104,19 @@ def test_hybrid_comparison_uses_named_classical_baseline_and_fresh_wall_data(rec
     config.update(variants=('classical-offline', 'hybrid-centers'),
                   hybrid_behavior_variant='hybrid-centers')
     recipe = dict(title='Time plot', plot_type='time', panels={'demo': {}})
+    reads = []
+    read_text = Path.read_text
+
+    def track_manifest_reads(path, *args, **kwargs):
+        if path == manifest:
+            reads.append(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', track_manifest_reads)
     plans = comparison.run_comparison(
-        paths[0].parent, recipe, _analysis(str(paths[0])), 'pdf', config, {}, run=False
+        paths[0].parent, recipe, _analysis(f'{paths[0]},{paths[1]}'), 'pdf', config, {}, run=False
     )
+    assert reads == [manifest]
     assert plans['classical-offline']['analysis'][0][-2:] == [
         '--no-tracking-fallback', '--no-wall-cache',
     ]

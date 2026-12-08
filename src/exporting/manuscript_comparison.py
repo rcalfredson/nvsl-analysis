@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from src.exporting.manuscript_data import archive_data_stage
-from src.utils.tracking_selection import file_identity, select_tracking
+from src.utils.tracking_selection import file_identity, load_tracking_manifest, select_tracking
 from src.utils.util import AVI_X, fileList
 
 VARIANT = 'nov20-two-rule'
@@ -143,8 +143,9 @@ def run_comparison(root, recipe, command, image_format, config, plot_style, *, r
         if manifest is None:
             raise ValueError("prefer_offline requires a tracking manifest")
 
+        loaded_manifest = load_tracking_manifest(manifest)
         candidates = [
-            _identity(video, VARIANT, manifest, fallback=True)
+            _identity(video, VARIANT, loaded_manifest, fallback=True)
             for video in videos
         ]
         missing = [
@@ -162,8 +163,13 @@ def run_comparison(root, recipe, command, image_format, config, plot_style, *, r
             )
         }
     else:
+        loaded_manifest = (
+            load_tracking_manifest(manifest)
+            if manifest is not None and any(variant != 'original' for variant in variants)
+            else None
+        )
         identities = {
-            variant: [_identity(video, variant, manifest) for video in videos]
+            variant: [_identity(video, variant, loaded_manifest) for video in videos]
             for variant in variants
         }
     base = Path(config['directory']).resolve() / comparison_recipe_id(recipe)
