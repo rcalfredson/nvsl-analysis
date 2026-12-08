@@ -139,8 +139,7 @@ class WallContactsPerRewardIntervalPerFlyCollector:
         )
         return max_center_mm, max_past_perimeter_mm
 
-    @staticmethod
-    def _trajectory_length_mm(va, *, f: int, start: int, stop: int) -> float:
+    def _trajectory_length_mm(self, va, *, f: int, start: int, stop: int) -> float:
         try:
             traj = va.trx[f]
             px_per_mm = float(va.xf.fctr) * float(va.ct.pxPerMmFloor())
@@ -154,14 +153,17 @@ class WallContactsPerRewardIntervalPerFlyCollector:
         if stop <= start:
             return np.nan
 
-        try:
-            dist_px = float(traj.distTrav(start, stop))
-        except Exception:
+        steps = getattr(traj, "wall_contact_distance_steps", None)
+        if self.cfg.metric == "wall_contact_trajectory_length" and steps is not None:
+            dist_px = float(np.sum(steps[start:stop]))
+        else:
             try:
-                steps = np.asarray(traj.d[start:stop], dtype=float)
-                dist_px = float(np.nansum(steps))
+                dist_px = float(traj.distTrav(start, stop))
             except Exception:
-                return np.nan
+                try:
+                    dist_px = float(np.nansum(traj.d[start:stop]))
+                except Exception:
+                    return np.nan
         if not np.isfinite(dist_px):
             return np.nan
         return float(dist_px / px_per_mm)

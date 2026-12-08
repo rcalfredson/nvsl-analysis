@@ -984,6 +984,9 @@ class VideoAnalysis:
             "agarose_dual_circle_debug_images_dir",
             "export_wall_contacts_per_sync_bkt_npz",
             "export_wall_contacts_per_reward_interval_npz",
+            "wall_contacts_per_reward_interval_total_bars",
+            "wall_contacts_per_reward_interval_total_export",
+            "wall_contacts_per_reward_interval_total_episodes_csv",
             "export_learner_metric_table",
         )
         if any(bool(getattr(self.opts, name, False)) for name in risky_opts):
@@ -1291,6 +1294,10 @@ class VideoAnalysis:
                     (x, y), self.opts, (w, h, theta), len(self.trx), va=self, ts=ts
                 )
             )
+            if "backup_x" in self.trxRw:
+                self.trx[-1].set_wall_contact_distance_centers(
+                    *(self.trxRw[k][f] for k in ("x", "y", "backup_x", "backup_y"))
+                )
 
     def _rewards_per_distance(self, silent=False):
         if not silent:

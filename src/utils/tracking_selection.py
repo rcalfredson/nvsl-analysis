@@ -72,6 +72,32 @@ def tracking_cache_key(selection, data_path, original_trx):
     )
 
 
+def validate_backup_centers(companion):
+    """Validate a center-only overlay used by the wall trajectory length exporter."""
+    if "backup_x" not in companion and "backup_y" not in companion:
+        return
+    x, y, w, h, theta = (np.asarray(companion[k]) for k in ("x", "y", "w", "h", "theta"))
+    bx, by = (np.asarray(companion[k]) for k in ("backup_x", "backup_y"))
+    if bx.shape != x.shape or by.shape != x.shape:
+        raise ValueError("backup center arrays must match the fly/frame shape")
+    restored = np.isfinite(bx)
+    if not np.array_equal(restored, np.isfinite(by)) or np.isinf(bx).any() or np.isinf(by).any():
+        raise ValueError("backup center coordinates must be paired finite values or paired NaNs")
+    missing = np.isnan(x)
+    if np.any(restored & ~missing):
+        raise ValueError("backup centers must be limited to gaps in classical tracking")
+    # The existing wall detector marks the classical center-loss mask unknown.
+    ellipse_available = (
+        np.isfinite(x) & np.isfinite(y) & np.isfinite(theta)
+        & np.isfinite(w) & np.isfinite(h) & (w > 0) & (h > 0)
+    )
+    if (not np.array_equal(missing, np.isnan(y))
+            or not np.array_equal(~missing, ellipse_available)):
+        raise ValueError(
+            "center-only overlays require classical center loss and invalid ellipse geometry to coincide"
+        )
+
+
 def validate_companion(companion, original, *, video, original_trx, data_path):
     """Check provenance before admitting an offline payload to the analysis cache."""
     try:
@@ -94,6 +120,7 @@ def validate_companion(companion, original, *, video, original_trx, data_path):
         if (np.asarray(companion["ts"]).shape != (shape[1],)
                 or not np.array_equal(companion["ts"], original["ts"])):
             raise ValueError("timestamps mismatch; companion must retain exact original timestamps")
+        validate_backup_centers(companion)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"Invalid companion for {video}: {exc}; regenerate it from this original recording") from exc
 

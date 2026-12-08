@@ -191,15 +191,39 @@ class Trajectory:
         self._p("    interpolating...")
         if self.theta is not None:
             self._transformAngles()
-        for r in nanrs:
+        self._interpolate_regions((self.x, self.y, self.theta), nanrs)
+
+    @staticmethod
+    def _interpolate_regions(arrays, regions):
+        arrays = tuple(a for a in arrays if a is not None)
+        for r in regions:
             f, t = r.start, r.stop
             assert f > 0
-            for a in [a for a in (self.x, self.y, self.theta) if a is not None]:
+            for a in arrays:
                 a[r] = np.interp(
                     list(range(f, t)),
                     [f - 1, t],
                     [a[f - 1], a[t] if t < len(a) else a[f - 1]],
                 )
+
+    def set_wall_contact_distance_centers(self, x, y, backup_x, backup_y):
+        """Prepare optional path lengths without changing classical tracking state."""
+        restored = np.isfinite(backup_x)
+        if not hasattr(self, "d") or not restored.any():
+            return
+        x = np.where(restored, backup_x, x).astype(np.float64)
+        y = np.where(restored, backup_y, y).astype(np.float64)
+        regions = (r for r in util.trueRegions(np.isnan(x)) if r.start > 0)
+        self._interpolate_regions((x, y), regions)
+        steps = self._forward_distances(x, y)
+        steps[np.isnan(steps)] = 0
+        self.wall_contact_distance_steps = steps
+
+    @staticmethod
+    def _forward_distances(x, y):
+        steps = np.full_like(x, np.nan, dtype=np.float64)
+        steps[:-1] = util.distances((x, y))
+        return steps
 
     def receiveDataByKey(self, data):
         """
@@ -231,8 +255,7 @@ class Trajectory:
             - Computes and stores the mean (`mean_d`) and standard deviation (`std_d`) of the
               forward-looking distances.
         """
-        self.d = np.full_like(self.x, np.nan, dtype=np.float64)
-        self.d[:-1] = util.distances((self.x, self.y))
+        self.d = self._forward_distances(self.x, self.y)
         self.mean_d, self.std_d = np.nanmean(self.d), np.nanstd(self.d)
         self.d[np.isnan(self.d)] = 0
         self.dBw = np.zeros_like(self.x)
