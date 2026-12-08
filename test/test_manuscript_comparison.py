@@ -48,11 +48,14 @@ def test_comparison_preflights_both_sources_and_keeps_identical_groups(recording
 def test_data_comparison_converts_each_variants_own_archived_export(recordings, tmp_path, monkeypatch):
     paths, config = recordings
     command = _analysis(str(paths[0]))
+    inventory = 'notebooks/manifests/cohorts.json'
+    (tmp_path / inventory).parent.mkdir(parents=True)
+    (tmp_path / inventory).write_text('{}')
     recipe = dict(title='Table', output_type='data', panels={'demo': {}},
                   analysis_stages=[dict(command=command, archive_source='intermediate.csv',
                                         archive_output='archive.csv')],
                   export_command='python scripts/convert.py',
-                  artifacts=['table.csv'])
+                  artifacts=['table.csv', inventory])
     def launch(root, directory, argv, label):
         if label == 'analysis-1':
             (directory / 'intermediate.csv').write_text(argv[argv.index('--tracking-variant') + 1])
@@ -64,6 +67,7 @@ def test_data_comparison_converts_each_variants_own_archived_export(recordings, 
     results = comparison.run_comparison(tmp_path, recipe, None, None, config, {}, run=True)
     for variant, plan in results.items():
         assert (plan['directory'] / 'table.csv').read_text() == variant
+        assert (plan['directory'] / inventory).read_text() == '{}'
 
 
 def test_comparison_reuses_configured_wall_cache_read_only(recordings, tmp_path):
@@ -85,3 +89,26 @@ def test_comparison_reuses_configured_wall_cache_read_only(recordings, tmp_path)
         '--wall-cache-dir', str(offline_cache), '--wall-cache-readonly',
     ]
     assert not config['directory'].exists()
+
+
+def test_hybrid_comparison_uses_named_classical_baseline_and_fresh_wall_data(recordings):
+    paths, config = recordings
+    manifest = config['manifest']
+    payload = json.loads(manifest.read_text())
+    for p in paths[:2]:
+        entry = payload['recordings'][str(p)]
+        entry['classical-offline'] = entry[comparison.VARIANT]
+        entry['hybrid-centers'] = str(p.with_suffix('.trx'))
+    manifest.write_text(json.dumps(payload))
+    config.update(variants=('classical-offline', 'hybrid-centers'),
+                  hybrid_behavior_variant='hybrid-centers')
+    recipe = dict(title='Time plot', plot_type='time', panels={'demo': {}})
+    plans = comparison.run_comparison(
+        paths[0].parent, recipe, _analysis(str(paths[0])), 'pdf', config, {}, run=False
+    )
+    assert plans['classical-offline']['analysis'][0][-2:] == [
+        '--no-tracking-fallback', '--no-wall-cache',
+    ]
+    assert plans['hybrid-centers']['analysis'][0][-3:] == [
+        '--no-tracking-fallback', '--no-wall-cache', '--tracking-hybrid-behavior',
+    ]

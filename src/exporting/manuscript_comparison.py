@@ -70,7 +70,7 @@ def _identity(video, variant, manifest, *, fallback=False):
 def _analysis_argv(root, frozen, variant, manifest):
     if any(token.split('=', 1)[0] in (
         '--tracking-variant', '--tracking-manifest', '--tracking-fallback',
-        '--no-tracking-fallback',
+        '--no-tracking-fallback', '--tracking-hybrid-behavior',
     ) for token in frozen):
         raise ValueError('Set tracking in the comparison configuration')
     argv = [sys.executable, str(root / 'analyze.py'), *frozen[2:], '--tracking-variant', variant]
@@ -80,7 +80,7 @@ def _analysis_argv(root, frozen, variant, manifest):
 
 
 def _run_command(root, directory, argv, label):
-    env = {**os.environ, 'MPLBACKEND': 'Agg',
+    env = {**os.environ, 'MPLBACKEND': 'Agg', 'MPLCONFIGDIR': str(directory / 'mpl-cache'),
            'PYTHONPATH': str(root) + os.pathsep + os.environ.get('PYTHONPATH', '')}
     with (directory / (label + '.log')).open('w') as log:
         log.write(shlex.join(argv) + '\n')
@@ -103,11 +103,19 @@ def run_comparison(root, recipe, command, image_format, config, plot_style, *, r
     """Preflight a recipe, then run each requested variant through its existing exporters.
 
     The optional wall_cache_dirs mapping points variants to existing read-only caches.
+    Set hybrid_behavior_variant to apply the companion's backup centers to behavior
+    analysis. Both sides then use fresh classical ellipse contact results.
     """
     root = Path(root).resolve()
     variants = tuple(config.get('variants', ('original', VARIANT)))
-    if not variants or len(set(variants)) != len(variants) or set(variants) - {'original', VARIANT}:
+    if (not variants or len(set(variants)) != len(variants)
+            or any(not isinstance(v, str) or not v or Path(v).name != v or v in ('.', '..')
+                   for v in variants)):
         raise ValueError(f'Invalid comparison variants: {variants}')
+    hybrid = config.get('hybrid_behavior_variant')
+    if hybrid is not None and (hybrid == 'original' or hybrid not in variants
+                               or config.get('prefer_offline')):
+        raise ValueError('Hybrid behavior requires an explicit named companion variant')
     excluded = {str(Path(p).resolve()) for p in config.get('excluded_recordings', ())}
     manifest = Path(config['manifest']).resolve() if config.get('manifest') else None
     data = recipe.get('output_type') == 'data'
@@ -160,13 +168,20 @@ def run_comparison(root, recipe, command, image_format, config, plot_style, *, r
         }
     base = Path(config['directory']).resolve() / comparison_recipe_id(recipe)
     existing_wall_caches = config.get('wall_cache_dirs', {})
+    if hybrid is not None and existing_wall_caches:
+        raise ValueError('Hybrid behavior comparisons require fresh wall-contact traces')
     if set(existing_wall_caches) - set(variants):
         raise ValueError('Wall-cache directories must correspond to requested tracking variants')
     results = {}
     for variant in variants:
         argv = [_analysis_argv(root, tokens, variant, manifest) for tokens, _ in frozen]
+        if hybrid is not None:
+            for args in argv:
+                args.append('--no-wall-cache')
+                if variant == hybrid:
+                    args.append('--tracking-hybrid-behavior')
         directory = base / variant
-        if not heatmap:
+        if not heatmap and hybrid is None:
             cache_dir = directory / 'wall-cache'
             cache_options = []
             if variant in existing_wall_caches:
@@ -191,6 +206,11 @@ def run_comparison(root, recipe, command, image_format, config, plot_style, *, r
         directory.mkdir(parents=True, exist_ok=heatmap)
         (directory / 'imgs').mkdir(exist_ok=True)
         (directory / 'exports').mkdir(exist_ok=True)
+        for artifact in map(Path, recipe.get('artifacts', ())):
+            if artifact.parent == Path('notebooks/manifests'):
+                target = directory / artifact
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / artifact, target)
         provenance = dict(
             recipe=recipe['title'], variant=variant, analysis=plan['analysis'],
             render=plan['render'], cwd=str(directory), inputs=identities[variant],

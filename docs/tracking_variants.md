@@ -69,6 +69,26 @@ Wall-contact cache filenames and manifests include trajectory selection, allowin
 original and offline results to coexist, including with a shared cache directory.
 Older wall-cache filenames are left in place and recomputed under the new keys.
 
+## Comparing center-only gap fills in manuscript recipes
+
+Use `scripts/pilot_neural_gap_fill_manuscript.py --prepare-only` with the batch
+directory, a fresh output directory, and completed recording IDs to build a
+manifest with `classical-offline` and `hybrid-centers` entries. Each hybrid
+companion retains classical x/y, dimensions, and orientation alongside the
+backup center arrays. Its metadata and the restored-center CSV identify the
+proposal source.
+
+In the manuscript notebook, set `PANEL_COMPARISON` to a configuration with
+`variants=('classical-offline', 'hybrid-centers')`,
+`hybrid_behavior_variant='hybrid-centers'`, the prepared `manifest`, an isolated
+`directory`, `recipes=None`, and `run=False` to preflight. Set `run=True` to
+regenerate the matched recipes when both companion variants cover their inputs.
+The hybrid behavior flag applies backup centers before trajectory eligibility,
+reward-event detection, and distance calculations. Both sides compute fresh
+physical contact using classical ellipse inputs, so unmeasured geometry stays
+unknown. Without the behavior flag, the earlier hybrid pilot supplies alternate
+distance steps only to Figure 4l.
+
 ## Flat-cohort fixture and verification
 
 [test/fixtures/flat-ar-control-body-core.tracking.json](../test/fixtures/flat-ar-control-body-core.tracking.json)
