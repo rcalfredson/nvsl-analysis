@@ -71,12 +71,55 @@ Older wall-cache filenames are left in place and recomputed under the new keys.
 
 ## Comparing center-only gap fills in manuscript recipes
 
-Use `scripts/pilot_neural_gap_fill_manuscript.py --prepare-only` with the batch
-directory, a fresh output directory, and completed recording IDs to build a
-manifest with `classical-offline` and `hybrid-centers` entries. Each hybrid
-companion retains classical x/y, dimensions, and orientation alongside the
-backup center arrays. Its metadata and the restored-center CSV identify the
-proposal source.
+Run the manifest builder from the analysis checkout with the analysis Python
+environment. Use a fresh output directory for each build. The full 1–15-frame
+build is:
+
+```sh
+cd /home/tracking/code/YL/nvsl-analysis
+/home/tracking/miniconda3/envs/analysis3.13/bin/python -m scripts.build_hybrid_tracking_manifest \
+  --batch ../nvsl-offline-tracking/runs/learned-center-pilot/large-chamber-gap-fills-1-15-20261206 \
+  --out exports/manuscript-hybrid-1-15
+```
+
+After the blind accuracy check clears the completed 16–30-frame batch, the
+combined build is:
+
+```sh
+cd /home/tracking/code/YL/nvsl-analysis
+/home/tracking/miniconda3/envs/analysis3.13/bin/python -m scripts.build_hybrid_tracking_manifest \
+  --batch ../nvsl-offline-tracking/runs/learned-center-pilot/large-chamber-gap-fills-1-15-20261206 \
+  --batch ../nvsl-offline-tracking/runs/learned-center-pilot/large-chamber-gap-fills-16-30-cuda-20261208 \
+  --out exports/manuscript-hybrid-1-30
+```
+
+The builder starts from the original classical companions on each run.
+`tracking.json` maps every video to `classical-offline` and `hybrid-centers`.
+Hybrid companions keep classical centers, dimensions, orientation, and
+timestamps alongside paired backup center arrays. Keep the manifest and its
+relative hybrid companions together. The classical variant uses the absolute
+source paths recorded with SHA-256 in the audit.
+
+`audit.json` fingerprints the source plans, summaries, and proposals and
+reconciles released rows with applied centers, identical duplicates, and
+skipped rows. `proposal-issues.jsonl` identifies the source CSV and row for
+overlaps and skipped releases. Identical centers are applied once. Conflicting
+coordinates or release counts that disagree with the source summaries withhold
+the manifest and leave an audit in the output directory.
+
+`gap-lengths-by-fly.csv` gives the original gap and missing-frame denominators,
+applied centers, and fully and partially restored gaps by recording, physical
+fly slot, and original gap length. The audit rolls these up across all slots and
+across trajectories that passed the frozen classical 60% loss screen. Its
+within-batch denominators cover all original gaps in the source lengths.
+Panel-level and paired-fly inclusion are evaluated during the manuscript rerun.
+
+Repeat `--recording-id` to verify a subset using IDs from the first batch.
+The real smoke build used IDs `0001`, `0076`, and `0163` in
+`exports/hybrid-tracking-manifest-smoke-1-15-20261208`. Recording `0076` had
+four releases and two slots with zero releases. All 612 real recordings had
+releases, so the zero-release recording was exercised in the controlled
+two-batch test.
 
 In the manuscript notebook, set `PANEL_COMPARISON` to a configuration with
 `variants=('classical-offline', 'hybrid-centers')`,
