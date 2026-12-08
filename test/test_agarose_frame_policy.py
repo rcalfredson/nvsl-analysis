@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.analysis.agarose_frame_policy import agarose_percentage_masks
+from src.analysis.agarose_frame_policy import agarose_percentage_masks, htl_agarose_center_trace
 
 
 @pytest.mark.parametrize(
@@ -47,3 +47,16 @@ def test_agarose_percentage_masks_do_not_treat_nan_as_contact():
 
     assert numerator.tolist() == [False, False, True]
     assert denominator.tolist() == [True, False, True]
+
+
+def test_htl_center_trace_uses_restored_centers_and_preserves_terminal_unknown():
+    y = np.full(4, 3.0)
+    wells = [(1.0, 1.0, 4.0, 4.0)]
+    classical = htl_agarose_center_trace(
+        np.array([0.0, 0.0, 0.0, 0.0]), y, [False, True, False, True], wells
+    )
+    hybrid = htl_agarose_center_trace(
+        np.array([0.0, 2.0, 0.0, 0.0]), y, [False, False, False, True], wells
+    )
+    np.testing.assert_equal(classical, [0.0, 0.0, 0.0, np.nan])
+    np.testing.assert_equal(hybrid, [0.0, 1.0, 0.0, np.nan])

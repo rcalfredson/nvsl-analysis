@@ -98,7 +98,10 @@ from src.analysis.agarose_reward_geometry_audit import (
     audit_site_candidates,
     select_maximin_complete_draw,
 )
-from src.analysis.agarose_frame_policy import agarose_percentage_masks
+from src.analysis.agarose_frame_policy import (
+    agarose_percentage_masks,
+    htl_agarose_center_trace,
+)
 from src.analysis.agarose_boundary_policy import (
     AGAROSE_BOUNDARY_POLICY_HYSTERETIC,
     normalize_agarose_boundary_policy,
@@ -3814,6 +3817,18 @@ class VideoAnalysis:
         else:
             self.regionPercentagesCsv[region_label] = {"ctr": [], "edge": []}
 
+        hybrid_centers = {}
+        hybrid_behavior = getattr(self.opts, "tracking_hybrid_behavior", False)
+        if region_label == "agarose" and hybrid_behavior and self.ct is CT.htl:
+            offset = self.boundary_contact_offsets["agarose"]
+            well_kwargs = {"wellLength": offset * self.ct.htl.value["ppmm"]} if offset else {}
+            for trj, slot in zip(self.trx, self.trxf):
+                if not trj.bad() and np.isfinite(self.trxRw["backup_x"][slot]).any():
+                    wells = self.ct.arenaWells(self.xf, slot, **well_kwargs)
+                    hybrid_centers[trj.f] = htl_agarose_center_trace(
+                        trj.x, trj.y, trj.nan, wells
+                    )
+
         def pct_for_interval(trj, tp, intvl):
             region_stats = trj.boundary_event_stats[region_label]["tb"][tp]
             boundary_contact = region_stats["original_boundary_contact"][intvl]
@@ -3834,14 +3849,18 @@ class VideoAnalysis:
                     "agarose_time_lost_frame_policy",
                     "interpolated-inclusive",
                 )
+                interpolated = region_stats.get(
+                    "interpolated_boundary_contact",
+                    region_stats["original_boundary_contact"],
+                )[intvl]
+                lost = trj.nan[intvl]
+                if hybrid_centers and tp == "ctr" and trj.f in hybrid_centers:
+                    interpolated = valid_contact = hybrid_centers[trj.f][intvl]
+                elif hybrid_behavior:
+                    # Physical contacts continue to use the classical observation mask.
+                    lost = np.isnan(self.trxRw["x"][self.trxf[trj.f]][intvl])
                 valid_contact, denominator_mask = agarose_percentage_masks(
-                    valid_contact,
-                    region_stats.get(
-                        "interpolated_boundary_contact",
-                        region_stats["original_boundary_contact"],
-                    )[intvl],
-                    trj.nan[intvl],
-                    lost_frame_policy,
+                    valid_contact, interpolated, lost, lost_frame_policy
                 )
                 intvl_len = np.count_nonzero(denominator_mask)
             else:

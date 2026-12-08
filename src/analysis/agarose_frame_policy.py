@@ -2,12 +2,23 @@
 
 import numpy as np
 
+from src.analysis.boundary_contact_frame_policy import interpolation_classifiable_contact
+
 
 AGAROSE_TIME_LOST_FRAME_POLICIES = (
     "corrected",
     "legacy",
     "interpolated-inclusive",
 )
+
+
+def htl_agarose_center_trace(x, y, lost, wells):
+    """Classify the HTL agarose regions from centers and the existing loss policy."""
+    contact = np.zeros(len(x), dtype=bool)
+    for left, top, right, bottom in wells:
+        contact |= (x >= left) & (x <= right) & (y >= top) & (y <= bottom)
+    trace = np.where(np.isfinite(x), contact, np.nan)
+    return interpolation_classifiable_contact(trace, lost)
 
 
 def agarose_percentage_masks(
