@@ -1279,6 +1279,13 @@ class VideoAnalysis:
         """
         print("\nprocessing trajectories...")
         self.trx, ts = [], self.trxRw.get("ts")
+        hybrid_behavior = getattr(self.opts, "tracking_hybrid_behavior", False)
+        needs_ellipse_trajectories = hybrid_behavior and any(
+            getattr(self.opts, option, False)
+            for option in ("wall", "agarose", "boundary", "turn", "turn_prob_by_dist")
+        )
+        if needs_ellipse_trajectories:
+            self._ellipse_trajectories = []
         self.trxf = (
             (self.ef,)
             if self.noyc
@@ -1289,13 +1296,27 @@ class VideoAnalysis:
                 np.array(self.trxRw[xy][f], dtype=np.float64)
                 for xy in ("x", "y", "w", "h", "theta")
             )
-            self.trx.append(
-                Trajectory(
-                    (x, y), self.opts, (w, h, theta), len(self.trx), va=self, ts=ts
-                )
-            )
-            if "backup_x" in self.trxRw:
-                self.trx[-1].set_wall_contact_distance_centers(
+            role = len(self.trx)
+            restored = np.isfinite(self.trxRw["backup_x"][f]) if hybrid_behavior else None
+            if restored is not None and restored.any():
+                bx, by = (self.trxRw[k][f] for k in ("backup_x", "backup_y"))
+                self.trx.append(Trajectory(
+                    (np.where(restored, bx, x), np.where(restored, by, y)),
+                    self.opts, (w.copy(), h.copy(), theta.copy()), role, va=self, ts=ts,
+                    separate_theta_gaps=True,
+                ))
+                if needs_ellipse_trajectories:
+                    self._ellipse_trajectories.append(Trajectory(
+                        (x, y), self.opts, (w, h, theta), role, va=self, ts=ts,
+                        geometry_only=True,
+                    ))
+                continue
+            traj = Trajectory((x, y), self.opts, (w, h, theta), role, va=self, ts=ts)
+            self.trx.append(traj)
+            if needs_ellipse_trajectories:
+                self._ellipse_trajectories.append(traj)
+            elif not hybrid_behavior and "backup_x" in self.trxRw:
+                traj.set_wall_contact_distance_centers(
                     *(self.trxRw[k][f] for k in ("x", "y", "backup_x", "backup_y"))
                 )
 
@@ -3323,6 +3344,8 @@ class VideoAnalysis:
                     "Only HTL and large chamber types supported for boundary-contact analysis"
                 )
         else:
+            if hasattr(self, "_ellipse_trajectories"):
+                del self._ellipse_trajectories
             return
 
         thresholds = {}
@@ -3368,6 +3391,9 @@ class VideoAnalysis:
         cached_wall_per_fly = None
         cached_wall_orientations = None
         cache_spec = None
+        wall_cache = getattr(self.opts, "wall_cache", True) and not getattr(
+            self.opts, "tracking_hybrid_behavior", False
+        )
 
         wall_requested = bool(getattr(self.opts, "wall", None))
 
@@ -3387,7 +3413,7 @@ class VideoAnalysis:
             and not getattr(self.opts, "wall_debug", False)
         )
 
-        if wall_requested and getattr(self.opts, "wall_cache", True):
+        if wall_requested and wall_cache:
             try:
                 # Code identity: hash the compiled boundary_contact extension currently in use
                 boundary_contact_binary_path = boundary_contact.__file__
@@ -3507,15 +3533,22 @@ class VideoAnalysis:
             or self.opts.wall_debug
             or self.opts.turn_prob_by_dist
         )
+        ellipse_trx = getattr(self, "_ellipse_trajectories", self.trx)
+        if ellipse_trx is not self.trx:
+            for ellipse, trj in zip(ellipse_trx, self.trx):
+                if ellipse is not trj and not trj.bad():
+                    trj.receiveDataByKey(filterDataAndCalcDiffs(
+                        {k: getattr(trj, k) for k in ("theta", "x", "y")}
+                    ))
         if run_sequentially:
-            for i, trj in enumerate(self.trx):
-                if trj.bad():
+            for i, trj in enumerate(ellipse_trx):
+                if self.trx[i].bad():
                     continue
 
                 # Filter trajectory data and calculate differences
                 trj_data = {k: getattr(trj, k) for k in ("theta", "x", "y")}
                 filtered_data = filterDataAndCalcDiffs(trj_data)
-                self.trx[i].receiveDataByKey(filtered_data)
+                trj.receiveDataByKey(filtered_data)
 
                 # Run boundary contact analysis for each trajectory
                 trj_proxy = TrjDataContainer(trj)
@@ -3540,16 +3573,16 @@ class VideoAnalysis:
             with ThreadPool() as pool:
                 input_data = [
                     {k: getattr(trj, k) for k in ("theta", "x", "y")}
-                    for trj in self.trx
+                    for trj in ellipse_trx
                 ]
                 results = pool.map(filterDataAndCalcDiffs, input_data)
             for i, res in enumerate(results):
-                self.trx[i].receiveDataByKey(res)
+                ellipse_trx[i].receiveDataByKey(res)
 
             input_data = []
             trajectory_indices = []
-            for i, trj in enumerate(self.trx):
-                if trj.bad():
+            for i, trj in enumerate(ellipse_trx):
+                if self.trx[i].bad():
                     continue
                 trajectory_indices.append(i)
                 trj_proxy = TrjDataContainer(trj)
@@ -3566,6 +3599,8 @@ class VideoAnalysis:
             with ThreadPool() as pool:
                 results = pool.starmap(runBoundaryContactAnalyses, input_data)
             _apply_boundary_contact_results(self, trajectory_indices, results)
+        if hasattr(self, "_ellipse_trajectories"):
+            del self._ellipse_trajectories
 
         # ---- wall-contact cache (apply / save) ----
         if cache_hit and cached_wall_per_fly is not None:
@@ -3579,7 +3614,7 @@ class VideoAnalysis:
             if cached_wall_orientations is not None:
                 self.wall_orientations = cached_wall_orientations
 
-        elif wall_requested and getattr(self.opts, "wall_cache", True):
+        elif wall_requested and wall_cache:
             # Cache miss: write cache unless readonly or we couldn't build a cache_spec
             if (
                 not getattr(self.opts, "wall_cache_readonly", False)

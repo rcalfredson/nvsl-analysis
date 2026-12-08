@@ -54,7 +54,8 @@ class Trajectory:
     VEL_A_MIN_D = 3
     _DEBUG = False
 
-    def __init__(self, xy, opts, wht=None, f=0, va=None, ts=None):
+    def __init__(self, xy, opts, wht=None, f=0, va=None, ts=None, *,
+                 geometry_only=False, separate_theta_gaps=False):
         """
         Initializes the Trajectory object with coordinates, dimensions, and analysis options.
         Processes the trajectory data by interpolating missing points, calculating distances,
@@ -66,15 +67,23 @@ class Trajectory:
         self.f, self.va, self.ts = f, va, ts
         self._p("%s fly" % flyDesc(f))
         self.opts = opts
-        if self._isEmpty():
+        if (not geometry_only and self._isEmpty()) or (
+            geometry_only and not np.isfinite(self.x).any()
+        ):
+            self._bad = True
             return
         self._setLostFrameThreshold()
-        self._interpolate()
+        self._interpolate(geometry_only=geometry_only, separate_theta_gaps=separate_theta_gaps)
         if self._bad:
             return
         self._calcDistances()
         if self.va:
             self._calcSpeeds()
+        if geometry_only:
+            if opts.chooseOrientations:
+                self._chooseOrientations()
+            return
+        if self.va:
             self._calcAreas()
             self._setWalking()
             self._setOnBottom()
@@ -83,7 +92,7 @@ class Trajectory:
         if opts.showTrackIssues:
             self._plotIssues()
         if opts.chooseOrientations:
-            self._chooseOrientations()
+            self._chooseOrientations(separate_theta_gaps=separate_theta_gaps)
 
     def _setLostFrameThreshold(self):
         """
@@ -127,7 +136,7 @@ class Trajectory:
             return True
         return False
 
-    def _interpolate(self):
+    def _interpolate(self, *, geometry_only=False, separate_theta_gaps=False):
         """
         Interpolates missing points in the trajectory where the fly's position is unknown (NaN values).
         This method first identifies regions with missing data and then uses linear interpolation
@@ -150,6 +159,7 @@ class Trajectory:
         lf = sum(ls) / (len(self.x) - self.trxStartIdx)
         self._bad = (
             self.va and lf > self._max_proportion_lost_fms and not self.va.openLoop
+            and not geometry_only
         )
         self._p(
             "  lost: number frames: %d (%s)%s"
@@ -189,9 +199,13 @@ class Trajectory:
                 print('    No "on" frames detected.')
 
         self._p("    interpolating...")
+        theta_regions = nanrs
+        if separate_theta_gaps and self.theta is not None:
+            theta_regions = [r for r in util.trueRegions(np.isnan(self.theta)) if r.start > 0]
         if self.theta is not None:
             self._transformAngles()
-        self._interpolate_regions((self.x, self.y, self.theta), nanrs)
+        self._interpolate_regions((self.x, self.y), nanrs)
+        self._interpolate_regions((self.theta,), theta_regions)
 
     @staticmethod
     def _interpolate_regions(arrays, regions):
@@ -393,7 +407,7 @@ class Trajectory:
             )
         self.theta[0 : self.trxStartIdx - 1] = 90
 
-    def _chooseOrientations(self):
+    def _chooseOrientations(self, *, separate_theta_gaps=False):
         """
         Applies the Viterbi algorithm to convert angular orientations from a [0, 180) degree range
         to a [0, 360) degree range, considering the fly's movements to resolve ambiguities in
@@ -411,8 +425,14 @@ class Trajectory:
         min_jump = (
             30 * self.va.ct.pxPerMmFloor() / self.va.fps if self.va else self.JMP_LEN_TH
         )
+        theta_start = self.trxStartIdx
+        if separate_theta_gaps and not np.isfinite(self.theta[theta_start]):
+            known = np.flatnonzero(np.isfinite(self.theta[theta_start:]))
+            if not known.size:
+                return
+            theta_start += int(known[0])
         self.theta = resolveAngles180To360(
-            self.theta, self.x, self.y, self.trxStartIdx, min_jump
+            self.theta, self.x, self.y, theta_start, min_jump
         )
 
     def _suspiciousJumps(self):
@@ -2797,7 +2817,7 @@ class Trajectory:
             - Directly modifies the input image by drawing annotations.
             - Marks boundary contacts and draws trajectory segments or velocity vectors as specified.
         """
-        nn = not self.nan[i]
+        nn = not self.nan[i] and np.isfinite((self.w[i], self.h[i], self.theta[i])).all()
         if nn:
             if hasattr(self, "velAngles") and not np.isnan(self.velAngles[i]):
                 cv2.arrowedLine(

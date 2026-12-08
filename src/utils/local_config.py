@@ -55,6 +55,11 @@ def add_tracking_arguments(parser, config=None):
         help="Version 1 JSON mapping full recording paths to variant .trx paths.",
     )
     parser.add_argument(
+        "--tracking-hybrid-behavior",
+        action="store_true",
+        help="Use companion backup centers for behavior analysis with classical ellipse contact.",
+    )
+    parser.add_argument(
         "--tracking-fallback",
         action=argparse.BooleanOptionalAction,
         default=parse_local_bool(

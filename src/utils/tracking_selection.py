@@ -144,5 +144,7 @@ def load_tracking_data(video, data_path, original_trx, opts, cache, unpickle):
         identity = dict(selection["trajectory"], sha256=sha256(selection["trajectory"]["path"]))
         cache[key] = data, selected, identity
     data, selected, identity = cache[key]
+    if getattr(opts, "tracking_hybrid_behavior", False) and "backup_x" not in selected:
+        raise ValueError(f"Hybrid behavior analysis requires a backup-center companion for {video}")
     selection["trajectory"] = identity
     return data, selected, selection
