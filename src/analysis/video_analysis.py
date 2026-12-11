@@ -7391,40 +7391,25 @@ class VideoAnalysis:
 
         return values
 
-    # returns list containing per-fly lists of reward PI values in the following
-    # order: last 10 min of pre, T1's first sync bucket, T1's first two
-    # post-buckets, T2's last sync bucket, T2's first two post-buckets, T3's last
-    # sync bucket, and T3's first two post-buckets
     def rewardPiCombined(self):
+        """Return pre-training PI, then each training's sync and post-bucket PI."""
         pis = []
         spacing = 1 if self.noyc else 2
+        no_buckets = np.all(np.isnan(self.buckets))
         for f in self.flies:
             rpis, rpips = self.rewardPI[f::spacing], self.rewardPiPst[f::spacing]
             alt_rpips = self.rewardPiPstNoSync[f::spacing]
-            postVals = []
+            fly_pis = [self.rewardPIPre[f], rpis[0][0]]
             for i, rpip in enumerate(rpips):
+                # Use the report's last-SB convention (SB5 by default).
+                n_buckets = 0 if no_buckets else len(self.buckets[i]) - 1
+                fly_pis.append(np.nan if n_buckets == 0 else rpis[i][n_buckets - 2])
                 if i == 2:
-                    # special format for training 3 - includes single bucket without sync
-                    postVals.append([rpip[0], alt_rpips[i][0], rpip[1]])
+                    # Training 3 also reports the first post-bucket without sync.
+                    fly_pis.extend([rpip[0], alt_rpips[i][0], rpip[1]])
                 else:
-                    postVals.append(rpip[0:2])
-            postVals = util.concat(postVals)
-            pis.append([self.rewardPIPre[f], rpis[0][0]] + postVals)
-            for tIdx, valsIdx in ((1, 4), (2, 7)):
-                if tIdx + 1 > len(self.trns):
-                    continue
-                if np.all(np.isnan(self.buckets)):
-                    nBuckets = 0
-                else:
-                    # buckets marks the start/end indices, so the
-                    # quantity is one fewer than the length.
-                    nBuckets = len(self.buckets[tIdx]) - 1
-                rpisForTrn = np.array(rpis[tIdx])
-                pis[f].insert(
-                    valsIdx,
-                    # select one bucket back from the theoretical final bucket
-                    (np.nan if nBuckets == 0 else rpisForTrn[nBuckets - 2]),
-                )
+                    fly_pis.extend(rpip[:2])
+            pis.append(fly_pis)
         interspersed_pis = []
         for i in range(len(pis[0])):
             for j in range(len(pis)):

@@ -9048,6 +9048,7 @@ def columnNamesForType(va, tp, calc, n):
             bySyncB=True,
             extendedPost=True,
             intersperseExpYok=True,
+            includeFirstTrainingLastSB=True,
         )
     elif tp == "spd_sb":
         return colNamesForPrePostAndTraining(
@@ -9083,6 +9084,7 @@ def colNamesForPrePostAndTraining(
     entirePrePost=True,
     extendedPost=False,
     intersperseExpYok=False,
+    includeFirstTrainingLastSB=False,
 ):
     """
     Returns a tuple of column names organized by training sessions, with configurable
@@ -9103,6 +9105,7 @@ def colNamesForPrePostAndTraining(
     - entirePrePost (bool, optional): Adds columns for the entire pre and post periods. Defaults to True.
     - extendedPost (bool, optional): Includes alternate post-bucket durations for the last training. Defaults to False.
     - intersperseExpYok (bool, optional): Intersperse column names with "(exp)" and "(yok)" to indicate experimental and yoked control groups. Defaults to False.
+    - includeFirstTrainingLastSB (bool, optional): Include training 1's last sync bucket alongside its first when bySyncB is enabled. Defaults to False.
 
     Returns:
     - tuple of str: A tuple containing the generated column names, organized to reflect
@@ -9183,7 +9186,18 @@ def colNamesForPrePostAndTraining(
             cs.append("entire pre")
 
     # Training and post-training columns
-    for t in va.trns:
+    for t_idx, t in enumerate(va.trns):
+        if bySyncB:
+            bucket_labels = ("last",)
+            if t_idx == 0:
+                bucket_labels = (
+                    ("first", "last") if includeFirstTrainingLastSB else ("first",)
+                )
+            for label in bucket_labels:
+                sb_name = f"{t.name()} {label} SB"
+                cs.append(create_col_name(sb_name, True))
+                if intersperseExpYok:
+                    cs.append(create_col_name(sb_name, False))
         if entireTrn:
             cs.extend(
                 [create_col_name(t.name(), True), create_col_name(t.name(), False)]
@@ -9203,21 +9217,6 @@ def colNamesForPrePostAndTraining(
                         cs.append(create_col_name(post_name, False))
                     else:
                         cs.append(post_name)
-
-    # Adjusting the insertion of sync bucket columns
-    if bySyncB:
-        for tIdx, t in enumerate(va.trns):
-            sb_name = f"{t.name()} {'first' if tIdx == 0 else 'last'} SB"
-            insert_pos = len(cs)
-            for i, col in enumerate(cs):
-                if t.name() in col:
-                    insert_pos = i
-                    break
-            if intersperseExpYok:
-                cs.insert(insert_pos, create_col_name(sb_name, True))
-                cs.insert(insert_pos + 1, create_col_name(sb_name, False))
-            else:
-                cs.insert(insert_pos, sb_name)
 
     if entirePrePost:
         pre_post_cols = (
